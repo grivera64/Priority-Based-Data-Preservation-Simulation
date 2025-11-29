@@ -35,6 +35,8 @@ public class SensorNetwork implements Network {
     private int storageCapacity;
     private final double transmissionRange;
     private int batteryCapacity;
+    private final int minPacketValue;
+    private final int maxPacketValue;
 
     /**
      * Constructor to create a Sensor Network
@@ -69,6 +71,8 @@ public class SensorNetwork implements Network {
         /*
          * Init the Sensor com.grivera.generator.Network to allow basic operations on it
          */
+        this.minPacketValue = Vl;
+        this.maxPacketValue = Vh;
         this.nodes = this.initNodes(N, p, s, Vl, Vh);
         this.graph = this.initGraph(this.nodes);
     }
@@ -171,6 +175,10 @@ public class SensorNetwork implements Network {
         } catch (IOException e) {
             throw new IllegalArgumentException("Invalid file provided: " + e.getMessage());
         }
+
+        // Unknown at this time (cross compatibility)
+        this.minPacketValue = Integer.MIN_VALUE;
+        this.maxPacketValue = Integer.MAX_VALUE;
     }
 
     /**
@@ -191,25 +199,26 @@ public class SensorNetwork implements Network {
     public static SensorNetwork of(double x, double y, int N, double tr, int p, int q, int s, int m, int c, int Vl, int Vh) {
         SensorNetwork network;
         int attempts = 0;
+        final int maxAttempts = N * 5_000;
         do {
             network = new SensorNetwork(x, y, N, tr, p, q, s, m, c, Vl, Vh);
 
             /* Checks if the parameters in the program are feasible */
             if (!network.isFeasible()) {
-                System.out.println("Invalid network parameters! Please re-run the program.");
-                System.out.println("Exiting the program...");
-                System.exit(0);
+                System.err.println("Invalid network parameters! Please re-run the program.");
+                System.err.println("Exiting the program...");
+                System.exit(1);
             }
 
             /*
              * Checks if we were able to find a valid network within a reasonable range of
              * attempts
              */
-            if (attempts > N * 1000) {
-                System.out.printf("Failed to create a connected network after %d tries! Please re-run the program.\n",
-                        N * 1000);
-                System.out.println("Exiting the program...");
-                System.exit(0);
+            if (attempts > maxAttempts) {
+                System.err.printf("Failed to create a connected network after %d tries! Please re-run the program.\n",
+                        maxAttempts);
+                System.err.println("Exiting the program...");
+                System.exit(1);
             }
             attempts++;
 
@@ -406,10 +415,30 @@ public class SensorNetwork implements Network {
 
     public boolean isMaxFeasible() {
         Model model = new ILPModel(this);
-        model.run();
-        this.resetEnergy();
-        this.resetPackets();
-        return model.getTotalPackets() == this.dNodes.stream().mapToInt(DataNode::getOverflowPackets).sum();
+        try {
+            model.run();
+            return model.getTotalPackets() == this.dNodes.parallelStream().mapToInt(DataNode::getOverflowPackets).sum();
+        } catch (IllegalStateException e) {
+            e.printStackTrace();
+            return false;
+        } finally {
+            this.resetEnergy();
+            this.resetPackets();
+        }
+    }
+
+    public boolean isStoreFeasible() {
+        Model model = new ILPModel(this);
+        try {
+            model.run();
+            return model.getTotalPackets() == this.sNodes.parallelStream().mapToInt(StorageNode::getCapacity).sum();
+        } catch (IllegalStateException e) {
+            e.printStackTrace();
+            return false;
+        } finally {
+            this.resetEnergy();
+            this.resetPackets();
+        }
     }
 
     @Override
@@ -465,7 +494,7 @@ public class SensorNetwork implements Network {
             }
             System.out.printf("Saved sensor network in file \"%s\"!\n", fileName);
         } catch (IOException e) {
-            System.out.printf("ERROR: Failed to create \"%s\"!\n", fileName);
+            System.err.printf("ERROR: Failed to create \"%s\"!\n", fileName);
         }
     }
 
@@ -560,7 +589,7 @@ public class SensorNetwork implements Network {
 
             System.out.printf("Saved flow network in file \"%s\"!\n", fileName);
         } catch (IOException e) {
-            System.out.printf("ERROR: Failed to create %s\n", fileName);
+            System.err.printf("ERROR: Failed to create %s\n", fileName);
         }
     }
 
@@ -642,6 +671,10 @@ public class SensorNetwork implements Network {
         for (SensorNode sn : this.nodes) {
             sn.setBatteryCapacity(batteryCapacity);
         }
+    }
+
+    public int getBatteryCapacity() {
+        return this.batteryCapacity;
     }
 
     @Override
@@ -765,5 +798,33 @@ public class SensorNetwork implements Network {
             throw new IndexOutOfBoundsException(String.format("Invalid TN ID %d", id));
         }
         return this.tNodes.get(id - 1);
+    }
+
+    public String toString() {
+        String packetValueRange = (this.minPacketValue == Integer.MIN_VALUE && this.maxPacketValue == Integer.MAX_VALUE)
+                ? "<UNKNOWN>"
+                : String.format("[%d, %d]", this.minPacketValue, this.maxPacketValue);
+
+        return String.format(
+                """
+                Sensor Network Configuration:
+                =============================
+                %,f m x %,f m Area
+                %,f Transmission Range
+                %,d Battery Capacity
+
+                %d total Sensor Nodes
+                - %d Data Nodes (%,d packets each, values between range %s)
+                - %d Storage Nodes (%,d storage capacity each)
+                """,
+
+                this.length, this.width,
+                this.transmissionRange,
+                this.batteryCapacity,
+
+                this.nodes.size(),
+                this.dNodes.size(), this.dataPacketCount, packetValueRange,
+                this.sNodes.size(), this.storageCapacity
+        );
     }
 }

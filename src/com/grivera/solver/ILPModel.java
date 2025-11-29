@@ -66,7 +66,16 @@ public class ILPModel extends AbstractModel {
     @Override
     public int getTotalCost() {
         super.getTotalCost();
-        return this.totalCost;
+
+        // Sum the total cost
+        Network network = this.getNetwork();
+        int totalCost = 0;
+        for (List<Pair<List<SensorNode>, Integer>> entry : this.history.values()) {
+            for (Pair<List<SensorNode>, Integer> pair : entry) {
+                totalCost += pair.second() * network.calculateCostOfPath(pair.first());
+            }
+        }
+        return totalCost;
     }
 
     @Override
@@ -210,6 +219,11 @@ public class ILPModel extends AbstractModel {
         for (int row = 0; row < this.cachedX.length; row++) {
             for (int col = 0; col < this.cachedX[row].length; col++) {
                this.cachedX[row][col] = (int) Doubles.floorRound(x[row][col].solutionValue());
+
+               // Validate the result
+               if (this.cachedX[row][col] < 0) {
+                   throw new IllegalStateException(String.format("x[%d][%d] = %d", row, col, this.cachedX[row][col]));
+               }
             }
         }
         this.cachedObjective = (int) objective.value();
@@ -394,16 +408,6 @@ public class ILPModel extends AbstractModel {
         final int n = network.getSensorNodeCount();
         final int sourceIndex = 0;
         final int sinkIndex = 2 * n + 1;
-
-        this.totalCost = 0;
-        for (SensorNode node1 : nodes) {
-            for (SensorNode node2 : nodes) {
-                if (node1.equals(node2)) {
-                    continue;
-                }
-                this.totalCost += this.cachedX[node1.getUuid() + n][node2.getUuid()] * network.calculateMinCost(node1, node2);
-            }
-        }
 
         this.totalValue = 0;
         this.history = new LinkedHashMap<>();

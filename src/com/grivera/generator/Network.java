@@ -44,6 +44,7 @@ public interface Network {
      */
     boolean isFeasible();
     boolean isMaxFeasible();
+    boolean isStoreFeasible();
     Map<SensorNode, Set<SensorNode>> getAdjacencyList();    // Returns the connection of nodes (using ID)
     int calculateMinCost(SensorNode from, SensorNode to);
 
@@ -86,6 +87,7 @@ public interface Network {
     void setOverflowPackets(int overflowPackets);
     void setStorageCapacity(int storageCapacity);
     void setBatteryCapacity(int batteryCapacity);
+    int getBatteryCapacity();
     boolean canSendPackets(DataNode dn, StorageNode sn, int packets);
     boolean canSendPacketsAlong(List<SensorNode> path, int packets);
     void sendPackets(DataNode dn, StorageNode sn, int packets);
