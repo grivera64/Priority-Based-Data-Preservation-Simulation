@@ -56,12 +56,12 @@ cd src
 
 Windows:
 ```batch
-javac -p . -cp ".;%PATH_TO_GUAVA%/*;%PATH_TO_JNA%/*;%PATH_TO_PROTOBUF%/*" *.java -d ../bin
+javac -p . -cp ".;%PATH_TO_GUAVA%/*;%PATH_TO_JNA%/*;%PATH_TO_PROTOBUF%/*;%PATH_TO_OR_TOOLS%/*" *.java -d ../bin
 ```
 
 Mac/Linux:
 ```sh
-javac -p "." -cp ".:$PATH_TO_GUAVA/*:$PATH_TO_JNA/*:$PATH_TO_PROTOBUF/*" **.java -d ../bin
+javac -p "." -cp ".:$PATH_TO_GUAVA/*:$PATH_TO_JNA/*:$PATH_TO_PROTOBUF/*:$PATH_TO_OR_TOOLS/*" **.java -d ../bin
 ```
 
 ### 4. Change directories into the binaries folder
@@ -75,12 +75,12 @@ cd bin
 
 Windows:
 ```bat
-java -p . -cp ".;%PATH_TO_GUAVA%/*;%PATH_TO_JNA%/*;%PATH_TO_PROTOBUF%/*" RunModelTests
+java -p . -cp ".;%PATH_TO_GUAVA%/*;%PATH_TO_JNA%/*;%PATH_TO_PROTOBUF%/*:$PATH_TO_OR_TOOLS/*" RunModelTests
 ```
 
 Mac/Linux:
 ```sh
-java -p "." -cp ".:$PATH_TO_GUAVA/*:$PATH_TO_JNA/*:$PATH_TO_PROTOBUF/*" RunModelTests
+java -p "." -cp ".:$PATH_TO_GUAVA/*:$PATH_TO_JNA/*:$PATH_TO_PROTOBUF/*:$PATH_TO_OR_TOOLS/*" RunModelTests
 ```
 
 ## Example
