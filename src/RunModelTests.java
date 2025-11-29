@@ -1,197 +1,230 @@
-import com.grivera.solver.PMPCs2Model;
 import com.grivera.solver.ILPModel;
 import com.grivera.solver.ILPWeightedModel;
+
+import java.io.FileWriter;
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.util.Date;
+import java.util.StringJoiner;
+import java.util.logging.ConsoleHandler;
+import java.util.logging.FileHandler;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.text.SimpleDateFormat;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.logging.Logger;
+import java.util.logging.SimpleFormatter;
+
 import com.grivera.generator.Network;
 import com.grivera.generator.SensorNetwork;
 import com.grivera.solver.Model;
 import com.grivera.solver.PriorityGreedyModel;
 
-import java.util.Scanner;
-
+// Test started at Nov 4 2025
 public class RunModelTests {
+    public static Logger logger = Logger.getLogger(RunModelTests.class.getName());
+    private static final String testID = String.format("%s-%s",
+            LocalDate.now().format(DateTimeFormatter.ofPattern("YYYY-MM-dd")),
+            LocalTime.now().format(DateTimeFormatter.ofPattern("HH-mm")));
 
-    private static final Scanner keyboard = new Scanner(System.in);
     public static void main(String[] args) {
-        System.out.println("Welcome to the Priority Based Data Preservation Simulator!");
-        System.out.println("===========================================");
-        System.out.println();
+        String baseDir = prepareDirectory();
+        String networkName;
+        String fileName;
+        Network network;
 
-        System.out.print("Please enter an option: (G)enerate/(F)ile/(Q)uit:\n> ");
-        String option = keyboard.nextLine();
+        Model greedy, ilp, ilpWeighted;
+        int minCapacity;
+        for (int number = 1; number <= 20; number++) {
+            networkName = String.format("network_%02d", number);
 
-        if (option.isBlank() || option.isEmpty()) {
-            option = "Q";
-        }
-
-        Network network = null;
-        switch (option.charAt(0)) {
-            case 'F', 'f' ->  network = readNetwork();
-            case 'G', 'g' -> {
-                network = generateNetwork();
-                network.save("network.sn");
+            // Generate the network
+            logger.info(String.format("Creating %s...", networkName));
+            network = SensorNetwork.of(
+                    2000, 2000, // 2000 x 2000 area
+                    100, 250,   // 100 nodes with 100m transmission range
+                    50, 100,    // 50 DNs with 100 generated packets each
+                    50, 100,    // 50 SNs with 100 storage spaces each
+                    500_000,    // Battery Capacity of 500_000 microJ
+                    1, 100);    // Bind the value between [1, 100]
+            minCapacity = findMinEnergy(network, networkName);
+            if (minCapacity == -1) {
+                System.err.println("Find min energy failed!");
+                System.exit(1);
             }
-            default -> {
-                System.out.println("Thank you for using Max-Profit-Data-Preservation-Simulator!");
-                System.exit(0);
+            network.setBatteryCapacity(minCapacity);
+            logger.info(String.format("Created %s", networkName));
+
+            network.save(String.format("%s/networks/%s.sn", baseDir, networkName));
+            logger.info(String.format("Saved %s", networkName));
+
+            for (int packetCount = 50; packetCount <= 80; packetCount += 10) {
+                writeTo(String.format("%s/packets/%d_packets.txt", baseDir, packetCount),
+                        String.format("#\t%s", networkName),
+                        "# packets collected\tvalue collected\tcost collected\ttime duration");
+            }
+
+            network.setBatteryCapacity(minCapacity / 5);
+            for (int packets = 50; packets <= 100; packets += 10) {
+                network.setOverflowPackets(packets);
+
+                // Generate the models
+                logger.info(String.format("Running models at packets = %d ...", packets));
+
+                greedy = new PriorityGreedyModel(network);
+                double greedyDuration = -System.nanoTime();
+                greedy.run();
+                greedyDuration += System.nanoTime();
+                greedyDuration /= 1_000_000;
+                logger.log(Level.FINE, String.format("\tGreedy Time: %.2f ms", greedyDuration));
+
+                ilp = new ILPModel(network);
+                double mfDuration = -System.nanoTime();
+                ilp.run();
+                mfDuration += System.nanoTime();
+                mfDuration /= 1_000_000;
+                logger.log(Level.FINE, String.format("\tMF Time: %.2f ms", mfDuration));
+
+                ilpWeighted = new ILPWeightedModel(network);
+                double mwfDuration = -System.nanoTime();
+                ilpWeighted.run();
+                mwfDuration += System.nanoTime();
+                mwfDuration /= 1_000_000;
+                logger.log(Level.FINE, String.format("\tMWF Time: %.2f ms", mwfDuration));
+
+                logger.info("Ran models");
+
+                // Record the model results
+                fileName = String.format("%s/packets/%d_packets.txt", baseDir, packets);
+                writeTo(fileName, String.format("# [START] %s", networkName));
+                writeTo(fileName, greedy.getTotalPackets(), greedy.getTotalValue(), greedy.getTotalCost(),
+                        greedyDuration);
+                writeTo(fileName, ilp.getTotalPackets(), ilp.getTotalValue(), ilp.getTotalCost(), mfDuration);
+                writeTo(fileName, ilpWeighted.getTotalPackets(), ilpWeighted.getTotalValue(),
+                        ilpWeighted.getTotalCost(), mwfDuration);
+                writeTo(fileName, String.format("# [END] %s", networkName));
             }
         }
-        System.out.println();
 
-        System.out.print("Where is your installation of cs2.exe located?\n(\".\") > ");
-        String cs2Location = keyboard.nextLine();
-        if (cs2Location.isEmpty()) {
-            cs2Location = ".";
-        } else if (cs2Location.matches("\\$[A-Za-z_][A-Za-z0-9_]*")) {
-            cs2Location = System.getenv(cs2Location.substring(1));
-        } else if (cs2Location.matches("%[A-Za-z_][A-Za-z0-9_]*%")) {
-            cs2Location = System.getenv(cs2Location.substring(1, cs2Location.length() - 1));
-        }
-        System.out.println();
+    }
 
-        System.out.print("Print out route? ([Y]es/[N]o)\n(Yes) > ");
-        String printRoute = keyboard.nextLine();
-        boolean showRoute = true;
-        if (printRoute.contains("no") || printRoute.contains("No") || printRoute.equalsIgnoreCase("n")) {
-            showRoute = false;
-        }
+    public static String prepareDirectory() {
+        // Choose a unique directory name
+        String baseDir = String.format("./data/%s", testID);
 
-        System.out.printf("Please set the initial battery capacity\n(%d) > ", network.getDataNodeById(1).getEnergy());
-        String setbatteryCapacity = keyboard.nextLine();
-
-        int batteryCapacity = Integer.MAX_VALUE;
-        if (!(setbatteryCapacity.isBlank() || setbatteryCapacity.isEmpty())) {
-            batteryCapacity = Integer.parseInt(setbatteryCapacity);
-        }
-
-        network.setBatteryCapacity(batteryCapacity);
-
-        System.out.println("Running models...");
-        System.out.println("=================");
-
-        Model model = new PriorityGreedyModel(network);
-        model.run();
-        System.out.println("Priority Greedy:");
-        System.out.printf("Value: %d \u00b5J\n", model.getTotalValue());
-        System.out.printf("Cost: %d \u00b5J\n", model.getTotalCost());
-        System.out.printf("Profit: %d \u00b5J\n", model.getTotalProfit());
-        System.out.printf("Packets preserved: %d\n", model.getTotalPackets());
-        if (showRoute) {
-            System.out.println("Route:");
-            model.printRoute();
-        }
-        System.out.println();
-
+        // Create the data folder and .txt files
+        String text;
         try {
-            System.out.println("CS2 (Optimal):");
-            model = new PMPCs2Model(network, cs2Location);
-            model.run();
-            System.out.printf("Value: %d \u00b5J\n", model.getTotalValue());
-            System.out.printf("Cost: %d \u00b5J\n", model.getTotalCost());
-            System.out.printf("Profit: %d \u00b5J\n", model.getTotalProfit());
-            System.out.printf("Packets preserved: %d\n", model.getTotalPackets());
-            if (showRoute) {
-                System.out.println("Route:");
-                model.printRoute();
+            text = "We randomly generate 100 sensor nodes in a field of 2000m × 2000m, and set the transmission range as 250m. Let's set the value of data packets at each source node as random number in [1, 100], each data item is 400 bytes.";
+            Files.createDirectories(Path.of(baseDir, "networks"));
+            writeTo(String.format("%s/networks/info.txt", baseDir), text);
+
+            text = "Vary DNs at a max-infeasible energy levels (50, 60, 70, 80, 90, 100) at 20% of their energy [packets, values, cost, value/cost ratio, time duration]";
+            Files.createDirectories(Path.of(baseDir, "packets"));
+            writeTo(String.format("%s/packets/info.txt", baseDir), text);
+        } catch (IOException e) {
+            e.printStackTrace();
+            System.exit(1);
+        }
+
+        logger.setUseParentHandlers(false);
+        logger.setLevel(Level.ALL);
+        try {
+            // var formatter = new SimpleFormatter();
+            SimpleFormatter formatter = new SimpleFormatter() {
+                private static SimpleDateFormat formatter = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
+
+                @Override
+                public synchronized String format(LogRecord record) {
+                    // Manually construct the string: [LoggerName | Level] Message\n
+                    String loggerName = record.getLoggerName();
+                    // Shorten the logger name for readability if needed
+                    if (loggerName.contains(".")) {
+                        loggerName = loggerName.substring(loggerName.lastIndexOf(".") + 1);
+                    }
+
+                    String levelName = record.getLevel().getLocalizedName();
+                    String message = formatMessage(record);
+                    String newLine = System.getProperty("line.separator");
+
+                    return String.format("[%13s | %s | %-6s] %s%s",
+                            loggerName,
+                            formatter.format(new Date(record.getMillis())),
+                            levelName,
+                            message,
+                            newLine);
+                }
+            };
+
+            // File handler
+            Handler handler = new FileHandler(String.format("%s/run_model_tests.log", baseDir));
+            handler.setLevel(Level.ALL);
+            handler.setFormatter(formatter);
+            logger.addHandler(handler);
+
+            handler = new ConsoleHandler();
+            handler.setLevel(Level.ALL);
+            handler.setFormatter(formatter);
+            logger.addHandler(handler);
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+
+        return baseDir;
+    }
+
+    public static int findMinEnergy(Network network, String networkName) {
+        if (!network.isConnected()) {
+            throw new IllegalArgumentException("network must be connected");
+        }
+
+        logger.log(Level.FINE, String.format("[DEBUG %s]", networkName));
+
+        int left = 0;
+        int right = Integer.MAX_VALUE;
+
+        int mid;
+        int solution = -1;
+        while (left <= right) {
+            mid = left + (right - left) / 2;
+            network.setBatteryCapacity(mid);
+            if (network.isMaxFeasible()) {
+                logger.log(Level.FINE, String.format("\t(possible) solution = %d", mid));
+                solution = mid;
+                right = mid - 1;
+            } else {
+                left = mid + 1;
             }
-        } catch (IllegalArgumentException e) {
-            System.out.printf("WARNING: %s\n", e.getMessage());
-            System.out.println("Skipping Cs2Model...");
-        } finally {
-            System.out.println();
         }
-
-        model = new ILPModel(network);
-        model.run();
-        System.out.println("ILP:");
-        System.out.printf("Value: %d \u00b5J\n", model.getTotalValue());
-        System.out.printf("Cost: %d \u00b5J\n", model.getTotalCost());
-        System.out.printf("Profit: %d \u00b5J\n", model.getTotalProfit());
-        System.out.printf("Packets preserved: %d\n", model.getTotalPackets());
-        if (showRoute) {
-            System.out.println("Route:");
-            model.printRoute();
-        }
-        System.out.println();
-
-        model = new ILPWeightedModel(network);
-        model.run();
-        System.out.println("ILP (Weighted):");
-        System.out.printf("Value: %d \u00b5J\n", model.getTotalValue());
-        System.out.printf("Cost: %d \u00b5J\n", model.getTotalCost());
-        System.out.printf("Profit: %d \u00b5J\n", model.getTotalProfit());
-        System.out.printf("Packets preserved: %d\n", model.getTotalPackets());
-        if (showRoute) {
-            System.out.println("Route:");
-            model.printRoute();
-        }
-        System.out.println();
+        return solution;
     }
 
-    public static Network readNetwork() {
-        System.out.print("Please enter the file name:\nF > ");
-        String fileName = keyboard.nextLine().trim();
-        return SensorNetwork.from(fileName);
+    public static void writeTo(String fileName, Number... data) {
+        try (PrintWriter pw = new PrintWriter(new FileWriter(fileName, true))) {
+            StringJoiner sj = new StringJoiner("\t");
+            for (Number d : data) {
+                sj.add(d.toString());
+            }
+            pw.println(sj.toString());
+        } catch (IOException e) {
+            e.printStackTrace();
+            System.exit(1);
+        }
     }
 
-    public static Network generateNetwork() {
-        System.out.println("Please enter the width (x) of the sensor network:");
-        System.out.print("x = ");
-        double width = keyboard.nextDouble();
-        keyboard.nextLine();
-
-        System.out.println("Please enter the height (y) of the sensor network: ");
-        System.out.print("y = ");
-        double height = keyboard.nextDouble();
-        keyboard.nextLine();
-
-        System.out.println("Please enter the number of sensor nodes (N) to generate in the sensor network:");
-        System.out.print("N = ");
-        int nodeCount = keyboard.nextInt();
-        keyboard.nextLine();
-
-        System.out.println("Please enter the number the transmission range (Tr) in meters:");
-        System.out.print("Tr = ");
-        double transmissionRange = keyboard.nextDouble();
-        keyboard.nextLine();
-
-        System.out.println("Please enter the number of Data Nodes (p) to generate:");
-        System.out.print("p = ");
-        int gNodeCount = keyboard.nextInt();
-        keyboard.nextLine();
-
-        System.out.println("Please enter the number of data packets (q) each Data Node has:");
-        System.out.print("q = ");
-        int packetsCount = keyboard.nextInt();
-        keyboard.nextLine();
-
-        System.out.println("Please enter the number of Storage Nodes (s) to generate:");
-        System.out.print("s = ");
-        int sNodeCount = keyboard.nextInt();
-        keyboard.nextLine();
-
-        System.out.println("Please enter the amount of packets (m) each Storage Node has:");
-        System.out.print("m = ");
-        int storageCount = keyboard.nextInt();
-        keyboard.nextLine();
-
-        System.out.println("Please enter the battery capacity (c) each Sensor Node has:");
-        System.out.print("c = ");
-        int batteryCapacity = keyboard.nextInt();
-        keyboard.nextLine();
-
-        System.out.println("Please enter the min value (Vl) that any data packet can have:");
-        System.out.print("Vl = ");
-        int lowestValue = keyboard.nextInt();
-        keyboard.nextLine();
-
-        System.out.println("Please enter the max value (Vh) that any data packet can have:");
-        System.out.print("Vh = ");
-        int highestValue = keyboard.nextInt();
-        keyboard.nextLine();
-
-        return SensorNetwork.of(
-                width, height, nodeCount, transmissionRange, gNodeCount, packetsCount, sNodeCount, storageCount,
-                batteryCapacity, lowestValue, highestValue
-        );
+    public static void writeTo(String fileName, String... data) {
+        try (PrintWriter pw = new PrintWriter(new FileWriter(fileName, true))) {
+            for (String d : data) {
+                pw.println(d);
+            }
+        } catch (IOException e) {
+            e.printStackTrace();
+            System.exit(1);
+        }
     }
 }
