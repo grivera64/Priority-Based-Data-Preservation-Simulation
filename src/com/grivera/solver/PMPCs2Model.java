@@ -16,7 +16,7 @@ import java.util.*;
 public class PMPCs2Model extends AbstractModel {
 
     private final String cs2Location;
-    private int totalProfit;
+    private long totalProfit;
     private List<Tuple<SensorNode, SensorNode, Integer>> flows;
 
     public PMPCs2Model(Network network) {
@@ -158,7 +158,7 @@ public class PMPCs2Model extends AbstractModel {
     }
 
     @Override
-    public int getTotalProfit() {
+    public long getTotalProfit() {
         super.getTotalProfit();
         return this.totalProfit;
     }
@@ -183,10 +183,10 @@ public class PMPCs2Model extends AbstractModel {
     }
 
     @Override
-    public int getTotalValue() {
+    public long getTotalValue() {
         super.getTotalValue();
 
-        int totalValue = 0;
+        long totalValue = 0;
         Network network = this.getNetwork();
         for (Tuple<SensorNode, SensorNode, Integer> tuple : this.flows){
             totalValue += network.getDataNodeById(tuple.first().getId()).getOverflowPacketValue() * tuple.third();
@@ -195,12 +195,12 @@ public class PMPCs2Model extends AbstractModel {
     }
 
     @Override
-    public int getTotalCost() {
+    public long getTotalCost() {
         super.getTotalCost();
 
-        int totalCost = 0;
+        long totalCost = 0;
         Network network = this.getNetwork();
-        int minCost;
+        long minCost;
         for (Tuple<SensorNode, SensorNode, Integer> tuple : this.flows) {
             minCost = network.calculateMinCost(tuple.first(), tuple.second());
             totalCost += minCost * tuple.third();

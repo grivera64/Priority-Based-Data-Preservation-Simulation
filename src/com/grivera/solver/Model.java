@@ -3,9 +3,9 @@ package com.grivera.solver;
 public interface Model {
     void run();
     void run(int episodes);
-    int getTotalValue();
-    int getTotalCost();
-    int getTotalProfit();
+    long getTotalValue();
+    long getTotalCost();
+    long getTotalProfit();
     int getTotalPackets();
     void printRoute();
 }

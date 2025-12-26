@@ -26,10 +26,14 @@ import com.google.ortools.linearsolver.MPSolver;
 import com.google.ortools.linearsolver.MPVariable;
 
 public class ILPWeightedModel extends AbstractModel {
-    private int[][] cachedX;
-    private int cachedObjective;
-    private int totalCost;
-    private int totalPackets;
+
+    static {
+        Loader.loadNativeLibraries();
+    }
+    private long[][] cachedX;
+    private long cachedObjective;
+    private long totalCost;
+    private long totalPackets;
     private Map<SensorNode, List<Pair<List<SensorNode>, Integer>>> history;
 
     public ILPWeightedModel(Network network) {
@@ -48,7 +52,7 @@ public class ILPWeightedModel extends AbstractModel {
     public void run() {
         super.run();
         this.solveIlp();
-        this.parseIlp();
+        // this.parseIlp();
     }
 
     public void run(int episodes) {
@@ -58,19 +62,19 @@ public class ILPWeightedModel extends AbstractModel {
     }
 
     @Override
-    public int getTotalValue() {
+    public long getTotalValue() {
         super.getTotalValue();
         return this.cachedObjective;
     }
 
     @Override
-    public int getTotalCost() {
+    public long getTotalCost() {
         super.getTotalCost();
         return this.totalCost;
     }
 
     @Override
-    public int getTotalProfit() {
+    public long getTotalProfit() {
         super.getTotalProfit();
         return this.getTotalValue() - this.getTotalCost();
     }
@@ -78,7 +82,7 @@ public class ILPWeightedModel extends AbstractModel {
     @Override
     public int getTotalPackets() {
         super.getTotalPackets();
-        return this.totalPackets;
+        return (int) this.totalPackets;
     }
 
     /* TODO(grivera64@) Verify! */
@@ -93,7 +97,6 @@ public class ILPWeightedModel extends AbstractModel {
         int n = network.getSensorNodes().size();
         int sourceIndex = 0;
         int sinkIndex = 2 * n + 1;
-        Loader.loadNativeLibraries();
         MPSolver solver = MPSolver.createSolver("GLOP");
         MPVariable[][] x = new MPVariable[2 * n + 2][2 * n + 2];
 
@@ -207,13 +210,13 @@ public class ILPWeightedModel extends AbstractModel {
         }
 
         // Cache the variables used
-        this.cachedX = new int[x.length][x[x.length - 1].length];
+        this.cachedX = new long[x.length][x[x.length - 1].length];
         for (int row = 0; row < this.cachedX.length; row++) {
             for (int col = 0; col < this.cachedX[row].length; col++) {
-               this.cachedX[row][col] = (int) Doubles.floorRound(x[row][col].solutionValue());
+               this.cachedX[row][col] = (long) Doubles.floorRound(x[row][col].solutionValue());
             }
         }
-        this.cachedObjective = (int) objective.value();
+        this.cachedObjective = (long) objective.value();
     }
 
     private void makeMaxFlowEdges(MPVariable[][] x, MPSolver solver) {
@@ -383,8 +386,9 @@ public class ILPWeightedModel extends AbstractModel {
 
     }
 
-    private void parseIlp() {
-        int[][] oldX = new int[this.cachedX.length][this.cachedX[this.cachedX.length - 1].length];
+    // private void parseIlp() {
+    public void parseIlp() {
+        long[][] oldX = new long[this.cachedX.length][this.cachedX[this.cachedX.length - 1].length];
         for (int row = 0; row < this.cachedX.length; row++) {
             System.arraycopy(this.cachedX[row], 0, oldX[row], 0, this.cachedX[row].length);
         }
@@ -397,105 +401,111 @@ public class ILPWeightedModel extends AbstractModel {
         final int sourceIndex = 0;
         final int sinkIndex = 2 * n + 1;
 
-        this.totalPackets = 0;
-        for (StorageNode sn : sns) {
-            this.totalPackets += this.cachedX[sn.getUuid() + n][sinkIndex];
-        }
+        this.totalPackets = sns.parallelStream()
+            .mapToLong(sn -> this.cachedX[sn.getUuid() + n][sinkIndex])
+            .sum();
 
-        this.totalCost = 0;
-        for (SensorNode node1 : nodes) {
-            for (SensorNode node2 : nodes) {
-                if (node1.equals(node2)) {
-                    continue;
-                }
-                this.totalCost += this.cachedX[node1.getUuid() + n][node2.getUuid()] * network.calculateMinCost(node1, node2);
-            }
-        }
+        // this.totalCost = 0;
+        // for (SensorNode node1 : nodes) {
+        //     for (SensorNode node2 : nodes) {
+        //         if (node1.equals(node2)) {
+        //             continue;
+        //         }
+        //         this.totalCost += this.cachedX[node1.getUuid() + n][node2.getUuid()] * network.calculateMinCost(node1, node2);
+        //     }
+        // }
 
-        this.history = new LinkedHashMap<>();
-        int flowEdge;
-        int packetEdge;
-        int storeEdge;
-        int sentPackets;
-        // Find for direct DN->SN pairs
-        for (DataNode dn : dns) {
-            packetEdge = this.cachedX[sourceIndex][dn.getUuid()];
-            for (StorageNode sn : network.getStorageNodes()) {
-                flowEdge = this.cachedX[dn.getUuid() + n][sn.getUuid()];
-                storeEdge = this.cachedX[sn.getUuid() + n][sinkIndex];
-                sentPackets = (int) MathUtil.min(packetEdge, flowEdge, storeEdge);
-                if (sentPackets <= 0) {
-                    continue;
-                }
+        this.totalCost = nodes.parallelStream()
+            .flatMapToLong(node1 -> nodes.parallelStream()
+                .filter(node2 -> !node1.equals(node2))
+                .mapToLong(node2 -> this.cachedX[node1.getUuid() + n][node2.getUuid()] * network.calculateMinCost(node1, node2))
+            )
+            .sum();
 
-                this.history.putIfAbsent(dn, new ArrayList<>());
-                this.history.get(dn).add(Pair.of(List.of(dn, sn), sentPackets));
+        // this.history = new LinkedHashMap<>();
+        // int flowEdge;
+        // int packetEdge;
+        // int storeEdge;
+        // int sentPackets;
+        // // Find for direct DN->SN pairs
+        // for (DataNode dn : dns) {
+        //     packetEdge = this.cachedX[sourceIndex][dn.getUuid()];
+        //     for (StorageNode sn : network.getStorageNodes()) {
+        //         flowEdge = this.cachedX[dn.getUuid() + n][sn.getUuid()];
+        //         storeEdge = this.cachedX[sn.getUuid() + n][sinkIndex];
+        //         sentPackets = (int) MathUtil.min(packetEdge, flowEdge, storeEdge);
+        //         if (sentPackets <= 0) {
+        //             continue;
+        //         }
 
-                this.cachedX[sourceIndex][dn.getUuid()] -= sentPackets;
-                this.cachedX[dn.getUuid() + n][sn.getUuid()] -= sentPackets;
-                this.cachedX[sn.getUuid() + n][sinkIndex] -= sentPackets;
-            }
-        }
+        //         this.history.putIfAbsent(dn, new ArrayList<>());
+        //         this.history.get(dn).add(Pair.of(List.of(dn, sn), sentPackets));
 
-        // Run a BFS to find shortest paths of flow for each packet
-        Queue<Tuple<List<SensorNode>, Integer, Integer>> q = new ArrayDeque<>();
-        List<SensorNode> tmpPath;
-        for (DataNode dn : dns) {
-            tmpPath = new ArrayList<>();
-            tmpPath.add(dn);
-            q.offer(Tuple.of(tmpPath, this.cachedX[sourceIndex][dn.getUuid()], dn.getOverflowPacketValue()));
-            this.cachedX[sourceIndex][dn.getUuid()] = 0;
-        }
+        //         this.cachedX[sourceIndex][dn.getUuid()] -= sentPackets;
+        //         this.cachedX[dn.getUuid() + n][sn.getUuid()] -= sentPackets;
+        //         this.cachedX[sn.getUuid() + n][sinkIndex] -= sentPackets;
+        //     }
+        // }
 
-        Tuple<List<SensorNode>, Integer, Integer> currTuple;
-        List<SensorNode> currPath;
-        SensorNode currStart;
-        SensorNode currNode;
-        int currValue;
+        // // Run a BFS to find shortest paths of flow for each packet
+        // Queue<Tuple<List<SensorNode>, Integer, Integer>> q = new ArrayDeque<>();
+        // List<SensorNode> tmpPath;
+        // for (DataNode dn : dns) {
+        //     tmpPath = new ArrayList<>();
+        //     tmpPath.add(dn);
+        //     q.offer(Tuple.of(tmpPath, this.cachedX[sourceIndex][dn.getUuid()], dn.getOverflowPacketValue()));
+        //     this.cachedX[sourceIndex][dn.getUuid()] = 0;
+        // }
 
-        Set<SensorNode> neighbors;
-        int packetsToSend;
-        int packetsToStore;
-        List<SensorNode> newPath;
-        while (!q.isEmpty()) {
-            currTuple = q.poll();
-            currPath = currTuple.first();
-            currStart = currPath.getFirst();
-            currNode = currPath.getLast();
-            packetsToSend = currTuple.second();
-            currValue = currTuple.third();
-            if (packetsToSend <= 0) {
-                continue;
-            }
+        // Tuple<List<SensorNode>, Integer, Integer> currTuple;
+        // List<SensorNode> currPath;
+        // SensorNode currStart;
+        // SensorNode currNode;
+        // int currValue;
 
-            /* If sending to sink */
-            storeEdge = this.cachedX[currNode.getUuid() + n][sinkIndex];
-            packetsToStore = (int) MathUtil.min(storeEdge, packetsToSend);
-            if (packetsToStore > 0) {
-                this.cachedX[currNode.getUuid() + n][sinkIndex] -= packetsToStore;
-                packetsToSend -= packetsToStore;
+        // Set<SensorNode> neighbors;
+        // int packetsToSend;
+        // int packetsToStore;
+        // List<SensorNode> newPath;
+        // while (!q.isEmpty()) {
+        //     currTuple = q.poll();
+        //     currPath = currTuple.first();
+        //     currStart = currPath.getFirst();
+        //     currNode = currPath.getLast();
+        //     packetsToSend = currTuple.second();
+        //     currValue = currTuple.third();
+        //     if (packetsToSend <= 0) {
+        //         continue;
+        //     }
 
-                this.history.putIfAbsent(currStart, new ArrayList<>());
-                this.history.get(currStart).add(Pair.of(new ArrayList<>(currPath), packetsToStore));
-            }
+        //     /* If sending to sink */
+        //     storeEdge = this.cachedX[currNode.getUuid() + n][sinkIndex];
+        //     packetsToStore = (int) MathUtil.min(storeEdge, packetsToSend);
+        //     if (packetsToStore > 0) {
+        //         this.cachedX[currNode.getUuid() + n][sinkIndex] -= packetsToStore;
+        //         packetsToSend -= packetsToStore;
 
-            neighbors = network.getNeighbors(currNode);
-            for (SensorNode neighbor : neighbors) {
-                /* Find minimum flow that can be sent to a neighbor */
-                flowEdge = this.cachedX[currNode.getUuid() + n][neighbor.getUuid()];
-                sentPackets = (int) MathUtil.min(flowEdge, packetsToSend);
-                if (sentPackets <= 0) {
-                    continue;
-                }
+        //         this.history.putIfAbsent(currStart, new ArrayList<>());
+        //         this.history.get(currStart).add(Pair.of(new ArrayList<>(currPath), packetsToStore));
+        //     }
 
-                newPath = new ArrayList<>(currPath);
-                newPath.add(neighbor);
-                q.offer(Tuple.of(newPath, sentPackets, currValue));
+        //     neighbors = network.getNeighbors(currNode);
+        //     for (SensorNode neighbor : neighbors) {
+        //         /* Find minimum flow that can be sent to a neighbor */
+        //         flowEdge = this.cachedX[currNode.getUuid() + n][neighbor.getUuid()];
+        //         sentPackets = (int) MathUtil.min(flowEdge, packetsToSend);
+        //         if (sentPackets <= 0) {
+        //             continue;
+        //         }
 
-                packetsToSend -= sentPackets;
-                this.cachedX[currNode.getUuid() + n][neighbor.getUuid()] -= sentPackets;
-            }
-        }
+        //         newPath = new ArrayList<>(currPath);
+        //         newPath.add(neighbor);
+        //         q.offer(Tuple.of(newPath, sentPackets, currValue));
+
+        //         packetsToSend -= sentPackets;
+        //         this.cachedX[currNode.getUuid() + n][neighbor.getUuid()] -= sentPackets;
+        //     }
+        // }
         this.cachedX = oldX;
     }
 

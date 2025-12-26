@@ -26,11 +26,16 @@ import com.google.ortools.linearsolver.MPSolver;
 import com.google.ortools.linearsolver.MPVariable;
 
 public class ILPModel extends AbstractModel {
-    private int[][] cachedX;
+
+    static {
+        Loader.loadNativeLibraries();
+    }
+
+    private long[][] cachedX;
     private int cachedObjective;
-    private int totalValue;
-    private int totalCost;
-    private Map<SensorNode, List<Pair<List<SensorNode>, Integer>>> history;
+    private long totalValue;
+    // private long totalCost;
+    private Map<SensorNode, List<Pair<List<SensorNode>, Long>>> history;
 
     public ILPModel(Network network) {
         super(network);
@@ -48,7 +53,7 @@ public class ILPModel extends AbstractModel {
     public void run() {
         super.run();
         this.solveIlp();
-        this.parseIlp();
+        // this.parseIlp();
     }
 
     public void run(int episodes) {
@@ -58,20 +63,20 @@ public class ILPModel extends AbstractModel {
     }
 
     @Override
-    public int getTotalValue() {
+    public long getTotalValue() {
         super.getTotalValue();
         return this.totalValue;
     }
 
     @Override
-    public int getTotalCost() {
+    public long getTotalCost() {
         super.getTotalCost();
 
         // Sum the total cost
         Network network = this.getNetwork();
-        int totalCost = 0;
-        for (List<Pair<List<SensorNode>, Integer>> entry : this.history.values()) {
-            for (Pair<List<SensorNode>, Integer> pair : entry) {
+        long totalCost = 0;
+        for (List<Pair<List<SensorNode>, Long>> entry : this.history.values()) {
+            for (Pair<List<SensorNode>, Long> pair : entry) {
                 totalCost += pair.second() * network.calculateCostOfPath(pair.first());
             }
         }
@@ -79,7 +84,7 @@ public class ILPModel extends AbstractModel {
     }
 
     @Override
-    public int getTotalProfit() {
+    public long getTotalProfit() {
         super.getTotalProfit();
         return this.getTotalValue() - this.getTotalCost();
     }
@@ -101,7 +106,6 @@ public class ILPModel extends AbstractModel {
         int n = network.getSensorNodes().size();
         int sourceIndex = 0;
         int sinkIndex = 2 * n + 1;
-        Loader.loadNativeLibraries();
         MPSolver solver = MPSolver.createSolver("GLOP");
         MPVariable[][] x = new MPVariable[2 * n + 2][2 * n + 2];
 
@@ -215,10 +219,10 @@ public class ILPModel extends AbstractModel {
         }
 
         // Cache the variables used
-        this.cachedX = new int[x.length][x[x.length - 1].length];
+        this.cachedX = new long[x.length][x[x.length - 1].length];
         for (int row = 0; row < this.cachedX.length; row++) {
             for (int col = 0; col < this.cachedX[row].length; col++) {
-               this.cachedX[row][col] = (int) Doubles.floorRound(x[row][col].solutionValue());
+               this.cachedX[row][col] = (long) Doubles.floorRound(x[row][col].solutionValue());
 
                // Validate the result
                if (this.cachedX[row][col] < 0) {
@@ -396,8 +400,9 @@ public class ILPModel extends AbstractModel {
 
     }
 
-    private void parseIlp() {
-        int[][] oldX = new int[this.cachedX.length][this.cachedX[this.cachedX.length - 1].length];
+    // private void parseIlp() {
+    public void parseIlp() {
+        long[][] oldX = new long[this.cachedX.length][this.cachedX[this.cachedX.length - 1].length];
         for (int row = 0; row < this.cachedX.length; row++) {
             System.arraycopy(this.cachedX[row], 0, oldX[row], 0, this.cachedX[row].length);
         }
@@ -411,17 +416,17 @@ public class ILPModel extends AbstractModel {
 
         this.totalValue = 0;
         this.history = new LinkedHashMap<>();
-        int flowEdge;
-        int packetEdge;
-        int storeEdge;
-        int sentPackets;
+        long flowEdge;
+        long packetEdge;
+        long storeEdge;
+        long sentPackets;
         // Find for direct DN->SN pairs
         for (DataNode dn : dns) {
             packetEdge = this.cachedX[sourceIndex][dn.getUuid()];
             for (StorageNode sn : network.getStorageNodes()) {
                 flowEdge = this.cachedX[dn.getUuid() + n][sn.getUuid()];
                 storeEdge = this.cachedX[sn.getUuid() + n][sinkIndex];
-                sentPackets = (int) MathUtil.min(packetEdge, flowEdge, storeEdge);
+                sentPackets = MathUtil.min(packetEdge, flowEdge, storeEdge);
                 if (sentPackets <= 0) {
                     continue;
                 }
@@ -437,7 +442,7 @@ public class ILPModel extends AbstractModel {
         }
 
         // Run a BFS to find shortest paths of flow for each packet
-        Queue<Tuple<List<SensorNode>, Integer, Integer>> q = new ArrayDeque<>();
+        Queue<Tuple<List<SensorNode>, Long, Integer>> q = new ArrayDeque<>();
         List<SensorNode> tmpPath;
         for (DataNode dn : dns) {
             tmpPath = new ArrayList<>();
@@ -446,15 +451,15 @@ public class ILPModel extends AbstractModel {
             this.cachedX[sourceIndex][dn.getUuid()] = 0;
         }
 
-        Tuple<List<SensorNode>, Integer, Integer> currTuple;
+        Tuple<List<SensorNode>, Long, Integer> currTuple;
         List<SensorNode> currPath;
         SensorNode currStart;
         SensorNode currNode;
         int currValue;
 
         Set<SensorNode> neighbors;
-        int packetsToSend;
-        int packetsToStore;
+        long packetsToSend;
+        long packetsToStore;
         List<SensorNode> newPath;
         while (!q.isEmpty()) {
             currTuple = q.poll();
@@ -505,11 +510,11 @@ public class ILPModel extends AbstractModel {
         
         SensorNode start;
         List<SensorNode> route;
-        int flow;
+        long flow;
         StringJoiner str;
-        for (Map.Entry<SensorNode, List<Pair<List<SensorNode>, Integer>>> entry : this.history.entrySet()) {
+        for (Map.Entry<SensorNode, List<Pair<List<SensorNode>, Long>>> entry : this.history.entrySet()) {
             start = entry.getKey();
-            for (Pair<List<SensorNode>, Integer> pair : entry.getValue()) {
+            for (Pair<List<SensorNode>, Long> pair : entry.getValue()) {
                 route = pair.first();
                 flow = pair.second();
                 if (flow < 0) {

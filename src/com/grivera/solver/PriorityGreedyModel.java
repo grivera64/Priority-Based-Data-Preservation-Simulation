@@ -1,12 +1,13 @@
 package com.grivera.solver;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.PriorityQueue;
 import java.util.Queue;
 import java.util.StringJoiner;
+import java.util.stream.Collectors;
 
 import com.grivera.generator.Network;
 import com.grivera.generator.sensors.DataNode;
@@ -16,9 +17,9 @@ import com.grivera.util.Tuple;
 
 public class PriorityGreedyModel extends AbstractModel {
     private Map<SensorNode, List<Tuple<StorageNode, Integer, List<SensorNode>>>> routes;
-    private int totalValue;
-    private int totalCost;
-    private int totalProfit;
+    private long totalValue;
+    private long totalCost;
+    private long totalProfit;
     private int totalPackets;
 
     public PriorityGreedyModel(Network network) {
@@ -48,15 +49,19 @@ public class PriorityGreedyModel extends AbstractModel {
         this.routes = new LinkedHashMap<>();
         
         Network network = this.getNetwork();
-        List<DataNode> sortedDns = new ArrayList<>(network.getDataNodes());
-        sortedDns.sort((dn1, dn2) -> -Integer.compare(dn1.getOverflowPacketValue(), dn2.getOverflowPacketValue()));
+        List<DataNode> sortedDns = network.getDataNodes()
+            .parallelStream()
+            .sorted((dn1, dn2) -> -Integer.compare(dn1.getOverflowPacketValue(), dn2.getOverflowPacketValue()))
+            .toList();
 
-        Queue<StorageNode> sortedSns;
         StorageNode sn;
         int packetsToSend;
         for (DataNode dn : sortedDns) {
-            sortedSns = new PriorityQueue<>((sn1, sn2) -> Integer.compare(network.calculateMinCost(dn, sn1), network.calculateMinCost(dn, sn2)));
-            sortedSns.addAll(network.getStorageNodes());
+            Queue<StorageNode> sortedSns = network.getStorageNodes()
+                .parallelStream()
+                .sorted((sn1, sn2) -> Long.compare(network.calculateMinCost(dn, sn1), network.calculateMinCost(dn, sn2)))
+                .collect(Collectors.toCollection(ArrayDeque::new));
+
             while (dn.hasEnergy() && !dn.isEmpty() && !sortedSns.isEmpty()) {
                 sn = sortedSns.poll();
                 if (sn.isFull()) {
@@ -91,19 +96,19 @@ public class PriorityGreedyModel extends AbstractModel {
     }
     
     @Override
-    public int getTotalValue() {
+    public long getTotalValue() {
         super.getTotalValue();
         return this.totalValue;
     }
 
     @Override
-    public int getTotalCost() {
+    public long getTotalCost() {
         super.getTotalCost();
         return this.totalCost;
     }
 
     @Override
-    public int getTotalProfit() {
+    public long getTotalProfit() {
         super.getTotalProfit();
         return this.totalProfit;
     }

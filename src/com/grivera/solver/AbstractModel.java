@@ -38,7 +38,7 @@ public abstract class AbstractModel implements Model {
     }
 
     @Override
-    public int getTotalValue() {
+    public long getTotalValue() {
         if (!this.hasRan) {
             throw new IllegalArgumentException("Cannot get the total value before runing the model!");
         }
@@ -46,7 +46,7 @@ public abstract class AbstractModel implements Model {
     }
 
     @Override
-    public int getTotalCost() {
+    public long getTotalCost() {
         if (!this.hasRan) {
             throw new IllegalStateException("Cannot get the total cost before running the model!");
         }
@@ -54,7 +54,7 @@ public abstract class AbstractModel implements Model {
     }
 
     @Override
-    public int getTotalProfit() {
+    public long getTotalProfit() {
         if (!this.hasRan) {
             throw new IllegalStateException("Cannot get the total profit before running the model!");
         }

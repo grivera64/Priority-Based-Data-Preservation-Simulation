@@ -1,5 +1,33 @@
 package com.grivera.generator;
 
+import java.io.File;
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.math.BigInteger;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedList;
+import java.util.List;
+import java.util.Map;
+import java.util.PriorityQueue;
+import java.util.Queue;
+import java.util.Random;
+import java.util.Scanner;
+import java.util.Set;
+import java.util.Stack;
+// import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+// import java.util.concurrent.ExecutionException;
+// import java.util.concurrent.ExecutorService;
+// import java.util.concurrent.Executors;
+// import java.util.concurrent.TimeoutException;
+import java.util.stream.Gatherers;
+// import java.util.concurrent.TimeUnit;
+
 import com.grivera.generator.sensors.DataNode;
 import com.grivera.generator.sensors.SensorNode;
 import com.grivera.generator.sensors.StorageNode;
@@ -8,11 +36,6 @@ import com.grivera.solver.ILPModel;
 import com.grivera.solver.Model;
 import com.grivera.util.Pair;
 import com.grivera.util.Tuple;
-
-import java.io.File;
-import java.io.IOException;
-import java.io.PrintWriter;
-import java.util.*;
 
 /**
  * An implementation of a Network that contains Data and
@@ -28,7 +51,7 @@ public class SensorNetwork implements Network {
     private List<TransitionNode> tNodes;
     private Map<SensorNode, Set<SensorNode>> graph;
 
-    private final Map<Pair<Pair<SensorNode, Integer>, Pair<SensorNode, Integer>>, Integer> costMap = new HashMap<>();
+    // private final Map<Pair<Pair<SensorNode, Integer>, Pair<SensorNode, Integer>>, Integer> costMap = new HashMap<>();
 
     private final double width, length;
     private int dataPacketCount;
@@ -37,6 +60,9 @@ public class SensorNetwork implements Network {
     private int batteryCapacity;
     private final int minPacketValue;
     private final int maxPacketValue;
+
+    // Is used in parallel context, required to be concurrent hashmap
+    private final Map<Pair<SensorNode, SensorNode>, List<SensorNode>> cachedBfs = new ConcurrentHashMap<>();
 
     /**
      * Constructor to create a Sensor Network
@@ -414,9 +440,10 @@ public class SensorNetwork implements Network {
     }
 
     public boolean isMaxFeasible() {
-        Model model = new ILPModel(this);
+        ILPModel model = new ILPModel(this);
         try {
             model.run();
+            model.parseIlp();
             return model.getTotalPackets() == this.dNodes.parallelStream().mapToInt(DataNode::getOverflowPackets).sum();
         } catch (IllegalStateException e) {
             e.printStackTrace();
@@ -447,7 +474,7 @@ public class SensorNetwork implements Network {
     }
 
     @Override
-    public int calculateMinCost(SensorNode from, SensorNode to) {
+    public long calculateMinCost(SensorNode from, SensorNode to) {
         return this.calculateCostOfPath(this.getMinCostPath(from, to));
     }
 
@@ -456,19 +483,26 @@ public class SensorNetwork implements Network {
      */
     @Override
     public List<SensorNode> getMinCostPath(SensorNode from, SensorNode to) {
-        return bfs(this.graph, from, to);
+        return dijkstras(this.graph, from, to);
     }
 
     /**
      * {@inheritDoc}
      */
     @Override
-    public int calculateCostOfPath(List<SensorNode> path) {
-        int currCost = 0;
-        for (int i = 0; i < path.size() - 1; i++) {
-            currCost += this.getCost(path.get(i), path.get(i + 1));
-        }
-        return currCost;
+    public long calculateCostOfPath(List<SensorNode> path) {
+        // Pre JDK-25
+        // int currCost = 0;
+        // for (int i = 0; i < path.size() - 1; i++) {
+        //     currCost += this.getCost(path.get(i), path.get(i + 1));
+        // }
+        // return currCost;
+
+        // JDK 25+ feature
+        return path.parallelStream()
+            .gather(Gatherers.windowSliding(2))
+            .mapToLong(l -> this.getCost(l.get(0), l.get(1)))
+            .sum();
     }
 
     /**
@@ -564,7 +598,7 @@ public class SensorNetwork implements Network {
             writer.println();
 
             /* Find all paths from DN# -> SN#, Dummy */
-            int profit;
+            long profit;
             for (DataNode dn : this.dNodes) {
                 for (StorageNode sn : this.sNodes) {
                     writer.printf("c %s -> %s\n", dn.getName(), sn.getName());
@@ -593,8 +627,13 @@ public class SensorNetwork implements Network {
         }
     }
 
-    private List<SensorNode> bfs(Map<SensorNode, Set<SensorNode>> graph, SensorNode start, SensorNode end) {
-        Queue<Tuple<SensorNode, Integer, SensorNode>> q = new PriorityQueue<>(Comparator.comparing(Tuple::second));
+    private List<SensorNode> dijkstras(Map<SensorNode, Set<SensorNode>> graph, SensorNode start, SensorNode end) {
+        Pair<SensorNode, SensorNode> cacheKey = Pair.of(start, end);
+        if (this.cachedBfs.containsKey(cacheKey)) {
+            return this.cachedBfs.get(cacheKey);
+        }
+
+        Queue<Tuple<SensorNode, Long, SensorNode>> q = new PriorityQueue<>(Comparator.comparing(Tuple::second));
         Map<SensorNode, SensorNode> backPointers = new HashMap<>();
         for (SensorNode neighbor : graph.getOrDefault(start, Set.of())) {
             if (!(start.canTransmitTo(neighbor, 1) && neighbor.canReceiveFrom(start, 1))) {
@@ -604,10 +643,10 @@ public class SensorNetwork implements Network {
             q.offer(Tuple.of(neighbor, this.getCost(start, neighbor), start));
         }
 
-        Tuple<SensorNode, Integer, SensorNode> currPair;
+        Tuple<SensorNode, Long, SensorNode> currPair;
         SensorNode currNode;
         SensorNode prevNode;
-        int currCost;
+        long currCost;
         while (!q.isEmpty()) {
             currPair = q.poll();
             currNode = currPair.first();
@@ -639,10 +678,24 @@ public class SensorNetwork implements Network {
             currNode = backPointers.getOrDefault(currNode, null);
         }
 
+        this.cachedBfs.put(cacheKey, deque);
+
+        // Cache all permutations of the path
+        List<SensorNode> pathList = new ArrayList<>(deque);
+        for (int i = 0; i < pathList.size(); i++) {
+            for (int j = i + 1; j < pathList.size(); j++) {
+                Pair<SensorNode, SensorNode> permKey1 = Pair.of(pathList.get(i), pathList.get(j));
+                Pair<SensorNode, SensorNode> permKey2 = Pair.of(pathList.get(j), pathList.get(i));
+                if (!this.cachedBfs.containsKey(permKey1)) {
+                    this.cachedBfs.put(permKey1, pathList.subList(i, j + 1));
+                    this.cachedBfs.put(permKey2, pathList.subList(i, j + 1).reversed());
+                }
+            }
+        }
         return deque;
     }
 
-    private int getCost(SensorNode from, SensorNode to) {
+    private long getCost(SensorNode from, SensorNode to) {
         return from.calculateTransmissionCost(to) + to.calculateReceivingCost();
     }
 
@@ -767,8 +820,8 @@ public class SensorNetwork implements Network {
     }
 
     @Override
-    public int calculateProfitOf(DataNode from, StorageNode to) {
-        int cost = this.calculateMinCost(from, to);
+    public long calculateProfitOf(DataNode from, StorageNode to) {
+        long cost = this.calculateMinCost(from, to);
         return from.getOverflowPacketValue() - cost;
     }
 
