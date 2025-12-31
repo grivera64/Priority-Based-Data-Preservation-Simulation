@@ -25,8 +25,8 @@ import com.grivera.generator.SensorNetwork;
 import com.grivera.solver.Model;
 import com.grivera.solver.PriorityGreedyModel;
 
-// Test started at Nov 6 2025
-public class RunLargeModelTests {
+// Test started at Dec 30 2025
+public class RunTwentyThousandGridFourThousandNodesModelTests {
     public static Logger logger = Logger.getLogger(RunModelTests.class.getName());
     private static final String testID = String.format("%s-%s",
             LocalDate.now().format(DateTimeFormatter.ofPattern("YYYY-MM-dd")),
@@ -38,7 +38,10 @@ public class RunLargeModelTests {
         String fileName;
         Network network;
 
-        Model greedy, ilp, ilpWeighted;
+        // Model greedy, ilp, ilpWeighted;
+        Model greedy;
+        ILPModel ilp;
+        ILPWeightedModel ilpWeighted;
         int minCapacity;
         for (int number = 1; number <= 20; number++) {
             networkName = String.format("network_%02d", number);
@@ -47,10 +50,10 @@ public class RunLargeModelTests {
             logger.info(String.format("Creating %s...", networkName));
             network = SensorNetwork.of(
                     20_000, 20_000, // 20,000 x 20,000 area
-                    // 1_000, 2_500,    // 1000 nodes with 2,500m transmission range
-                    1_000, 250,    // 1000 nodes with 250m transmission range
-                    500, 100,       // 50 DNs with 100 generated packets each
-                    500, 100,       // 50 SNs with 100 storage units each
+                    4_000, 500,    // 4,000 nodes with 500m transmission range
+                    // 4_000, 250,    // 4,000 nodes with 250m transmission range
+                    2_000, 100,      // 50 DNs with 100 generated packets each
+                    2_000, 100,      // 50 SNs with 100 storage units each
                     500_000,        // Battery Capacity of 500_000 microJ
                     1, 100);        // Bind the value between [1, 100]
             minCapacity = findMinEnergy(network, networkName);
@@ -63,6 +66,7 @@ public class RunLargeModelTests {
 
             network.save(String.format("%s/networks/%s.sn", baseDir, networkName));
             logger.info(String.format("Saved %s", networkName));
+            logger.finest(network.toString());
 
             for (int packetCount = 50; packetCount <= 80; packetCount += 10) {
                 writeTo(String.format("%s/packets/%d_packets.txt", baseDir, packetCount),
@@ -72,44 +76,73 @@ public class RunLargeModelTests {
 
             // Set 20% MFE
             network.setBatteryCapacity(minCapacity / 5);
+            logger.fine(String.format("Using 20%% MFE = %d", minCapacity / 5));
             for (int packets = 50; packets <= 100; packets += 10) {
                 network.setOverflowPackets(packets);
 
                 // Generate the models
                 logger.info(String.format("Running models at packets = %d ...", packets));
 
-                greedy = new PriorityGreedyModel(network);
-                double greedyDuration = -System.nanoTime();
-                greedy.run();
-                greedyDuration += System.nanoTime();
-                greedyDuration /= 1_000_000;
-                logger.log(Level.FINE, String.format("\tGreedy Time: %.2f ms", greedyDuration));
+                // Record the model results
+                fileName = String.format("%s/packets/%d_packets.txt", baseDir, packets);
+                writeTo(fileName, String.format("# [START] %s", networkName)); 
 
+                logger.finer("\tSkipping PriorityGreedyModel...");
+                double greedyDuration = -1;
+                writeTo(fileName, -1, -1, -1,
+                        greedyDuration); 
+
+                logger.finer("\tRunning ILPModel...");
                 ilp = new ILPModel(network);
                 double mfDuration = -System.nanoTime();
                 ilp.run();
                 mfDuration += System.nanoTime();
                 mfDuration /= 1_000_000;
                 logger.log(Level.FINE, String.format("\tMF Time: %.2f ms", mfDuration));
+                logger.finer("\tDone!");
 
+                logger.finest("\tParsing ILPModel...");
+                ilp.parseIlp();
+                logger.info(String.format("\t\tTotal Packets = %d", ilp.getTotalPackets()));
+                logger.info(String.format("\t\tTotal Value = %d", ilp.getTotalValue()));
+                logger.info(String.format("\t\tTotal Cost = %d", ilp.getTotalCost()));
+                logger.finest("\tDone!");
+
+                writeTo(fileName, ilp.getTotalPackets(), ilp.getTotalValue(), ilp.getTotalCost(), mfDuration); 
+
+                logger.finer("\tRunning ILPWeightedModel...");
                 ilpWeighted = new ILPWeightedModel(network);
                 double mwfDuration = -System.nanoTime();
                 ilpWeighted.run();
                 mwfDuration += System.nanoTime();
                 mwfDuration /= 1_000_000;
                 logger.log(Level.FINE, String.format("\tMWF Time: %.2f ms", mwfDuration));
+                logger.finer("\tDone!");
+
+                logger.finest("\tParsing ILPWeightedModel...");
+                ilpWeighted.parseIlp();
+                logger.info(String.format("\t\tTotal Packets = %d", ilpWeighted.getTotalPackets()));
+                logger.info(String.format("\t\tTotal Value = %d", ilpWeighted.getTotalValue()));
+                logger.info(String.format("\t\tTotal Cost = %d", ilpWeighted.getTotalCost()));
+                logger.finest("\tDone!");
+
+                writeTo(fileName, ilpWeighted.getTotalPackets(), ilpWeighted.getTotalValue(),
+                        ilpWeighted.getTotalCost(), mwfDuration);
 
                 logger.info("Ran models");
 
-                // Record the model results
-                fileName = String.format("%s/packets/%d_packets.txt", baseDir, packets);
-                writeTo(fileName, String.format("# [START] %s", networkName));
-                writeTo(fileName, greedy.getTotalPackets(), greedy.getTotalValue(), greedy.getTotalCost(),
-                        greedyDuration);
-                writeTo(fileName, ilp.getTotalPackets(), ilp.getTotalValue(), ilp.getTotalCost(), mfDuration);
-                writeTo(fileName, ilpWeighted.getTotalPackets(), ilpWeighted.getTotalValue(),
-                        ilpWeighted.getTotalCost(), mwfDuration);
                 writeTo(fileName, String.format("# [END] %s", networkName));
+
+                // // Record the model results
+                // fileName = String.format("%s/packets/%d_packets.txt", baseDir, packets);
+                // writeTo(fileName, String.format("# [START] %s", networkName));
+                // // writeTo(fileName, greedy.getTotalPackets(), greedy.getTotalValue(), greedy.getTotalCost(),
+                // writeTo(fileName, -1, -1, -1,
+                //         greedyDuration);
+                // writeTo(fileName, ilp.getTotalPackets(), ilp.getTotalValue(), ilp.getTotalCost(), mfDuration);
+                // writeTo(fileName, ilpWeighted.getTotalPackets(), ilpWeighted.getTotalValue(),
+                //         ilpWeighted.getTotalCost(), mwfDuration);
+                // writeTo(fileName, String.format("# [END] %s", networkName));
             }
         }
 
@@ -117,16 +150,19 @@ public class RunLargeModelTests {
 
     public static String prepareDirectory() {
         // Choose a unique directory name
-        String baseDir = String.format("./data/large/%s", testID);
+        String baseDir = String.format("./data/large/20K_20K_grid_4K_nodes/%s", testID);
+        IO.readln(String.format("Will write to \"%s\": Press enter to continue\n", baseDir));
 
         // Create the data folder and .txt files
         String text;
         try {
-            text = "We randomly generate 100 sensor nodes in a field of 2000m × 2000m, and set the transmission range as 100m. Let's set the value of data packets at each source node as random number in [1, 100], each data item is 400 bytes.";
+            text = "We randomly generate 4,000 sensor nodes in a field of 20,000m × 20,000m, and set the transmission range as 500m. Let's set the value of data packets at each source node as random number in [1, 100], each data item is 400 bytes.";
+            // text = "We randomly generate 4,000 sensor nodes in a field of 20,000m × 20,000m, and set the transmission range as 350m. Let's set the value of data packets at each source node as random number in [1, 100], each data item is 400 bytes.";
+            // text = "We randomly generate 4,000 sensor nodes in a field of 20,000m × 20,000m, and set the transmission range as 250m. Let's set the value of data packets at each source node as random number in [1, 100], each data item is 400 bytes.";
             Files.createDirectories(Path.of(baseDir, "networks"));
             writeTo(String.format("%s/networks/info.txt", baseDir), text);
 
-            text = "Vary DNs at a max-infeasible energy levels (50, 60, 70, 80, 90, 100) at 20% of their energy [packets, values, cost, value/cost ratio, time duration]";
+            text = "Vary DNs with different overflow packet counts (50, 60, 70, 80, 90, 100) at 20% of their energy [packets, values, cost, value/cost ratio, time duration]";
             Files.createDirectories(Path.of(baseDir, "packets"));
             writeTo(String.format("%s/packets/info.txt", baseDir), text);
         } catch (IOException e) {
@@ -136,7 +172,7 @@ public class RunLargeModelTests {
 
         logger.setUseParentHandlers(false);
         logger.setLevel(Level.ALL);
-        try {
+            try {
             // var formatter = new SimpleFormatter();
             SimpleFormatter formatter = new SimpleFormatter() {
                 private static SimpleDateFormat formatter = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
